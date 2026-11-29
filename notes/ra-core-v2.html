@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prefix-Deferred Array-Permutation PRNGs: ra_core v2 — Hamas A. Rahman</title>
+  <meta name="description" content="Architecture, materialized-buffer benchmarks, statistical batteries, and explicit operating boundaries of the ra_core v2 addressable PRNG.">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header>
+    <h1>Prefix-Deferred Array-Permutation PRNGs: Architecture and Verification of <code>ra_core v2</code></h1>
+    <p class="meta">Hamas A. Rahman (@hamzy-hams) · Published 2026-11-24 · Repository: <a href="https://github.com/ooalahhq/ra_prng">ooalahhq/ra_prng</a> (commit <code>3f41572</code>)</p>
+    <nav>
+      <a href="../">← Home</a>
+      <a href="https://github.com/ooalahhq/ra_prng">Source &amp; Reproducibility</a>
+      <a href="https://github.com/ooalahhq/ra_prng/blob/main/docs/ERRATA.md">Errata</a>
+    </nav>
+  </header>
+
+  <main>
+    <section>
+      <h2>1. Problem Statement: The Short-Prefix Regime</h2>
+      <p>
+        Parallel Monte Carlo simulations, procedural lookups, and hash-indexed stochastic kernels
+        frequently require random streams addressed by a 2D coordinate <code>(key, addr_hi)</code>
+        where each trajectory consumes only a small prefix of <code>K</code> 32-bit words
+        (<code>1 &le; K &lt;&lt; 255</code>) before terminating via importance sampling, russian-roulette
+        absorption, or boundary exit.
+      </p>
+      <p>
+        Conventional array-buffered generators pay an upfront <code>O(N)</code> block initialization cost
+        (e.g., 256 words) regardless of whether the caller consumes 1 word or 255 words. Counter-based
+        generators such as <code>Philox4x32-10</code> avoid large state initialization, but evaluate
+        10 rounds of 32-bit multiplication and XOR-shift per 128-bit counter block (~10.6–11.0 cycles/byte
+        at <code>K=1</code> on scalar x86-64 hardware).
+      </p>
+      <p>
+        <code>ra_core v2</code> addresses this trade-off through <strong>deferred prefix computation</strong>
+        over a two-array 256-entry state (<code>M[256]</code> and <code>L[256]</code>, 2 KiB L1-resident):
+        initialization work scales strictly with the number of consumed words <code>K</code> up to the
+        block boundary <code>N - 1 = 255</code>.
+      </p>
+    </section>
+
+    <section>
+      <h2>2. Architecture of <code>ra_core v2</code></h2>
+      <p>
+        Promoted on 2026-11-04 as the canonical production configuration
+        (<code>Opsi_A3 + W2_D2_xag_opt + eng_v2_E2</code>), <code>ra_core v2</code> combines three
+        mechanisms:
+      </p>
+      <ol>
+        <li>
+          <strong>2D Cross-Pre-Mix (<code>Opsi_A3</code>):</strong>
+          Maps 64-bit <code>(key, addr_hi)</code> coordinates through a coupled modular-addition
+          and rotated-XOR pre-mix followed by two <code>fmix32</code> avalanches, enforcing odd
+          strides (<code>| 1u</code>) and a <code>+1</code> index offset <code>(i + 1) * step</code>.
+          This eliminates the zero fixed-point (<code>M[0]=L[0]=0</code>) and sequential
+          <code>addr_hi</code> correlation defects found in earlier v1 prototypes.
+        </li>
+        <li>
+          <strong>2-Tap Causal Ramp-Up &amp; Lag-2 Delayed Feedback (<code>W2_D2_xag_opt</code>):</strong>
+          At <code>K=1</code>, evaluation touches only 2 state words (<code>M[255]</code> and <code>M[1]</code>);
+          at <code>K=2</code>, 3 words. For longer prefixes, lag-2 delayed feedback exposes 2-step
+          instruction-level parallelism (ILP) with in-place state coupling
+          <code>M[i+7] += L[d_use]</code> and an <code>O(1)</code> 7-word guard fold at cycle boundaries.
+        </li>
+        <li>
+          <strong>Stateful On-The-Fly Engine (<code>eng_v2_E2</code>):</strong>
+          In <code>ra_core_engine_t</code> (3,520 bytes), draws <code>K=1,2</code> execute purely in
+          registers, draws <code>K=3..254</code> advance in 2-step coupled pairs over an 8-word ring
+          buffer (<code>m_ring[8]</code>), and full <code>M, L</code> array materialization is deferred
+          until a stream crosses <code>K &ge; 256</code>.
+        </li>
+      </ol>
+    </section>
+
+    <section>
+      <h2>3. Materialized-Buffer Throughput &amp; Shootout Benchmarks</h2>
+      <p>
+        All throughput figures below write every generated word into an external materialized memory
+        buffer followed by an optimization barrier and consumer checksum verification, preventing
+        dead-code elimination (DCE). Measurements report the median of 7 (Stage 4) or 9 (Stage 6)
+        pinned runs across two reference machines:
+      </p>
+      <ul>
+        <li><strong>Machine A:</strong> Intel Core i3-1115G4 (Arch Linux, GCC 16.2.1 <code>-O3 -march=native</code>, <code>taskset -c 0</code>)</li>
+        <li><strong>Machine B:</strong> Intel Xeon KVM fixed <code>1.995 GHz</code> (Debian 13, GCC 14.2.0, <code>taskset -c 3</code>, CoV 1.0%–4.8%)</li>
+      </ul>
+
+      <h3>3.1 Production API Throughput Across Prefix Lengths (MiB/s)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>API Mode</th>
+            <th class="num">K=1 (A / B)</th>
+            <th class="num">K=8 (A / B)</th>
+            <th class="num">K=64 (A / B)</th>
+            <th class="num">K=255 (A / B)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Direct Stateless (<code>ra_core_default_into</code>)</td>
+            <td class="num">710.2 / 425.84</td>
+            <td class="num">1,292.1 / 841.42</td>
+            <td class="num">1,476.4 / 948.01</td>
+            <td class="num">1,596.5 / 926.70</td>
+          </tr>
+          <tr>
+            <td>Stateful OTF Engine (<code>eng_v2_E2</code>)</td>
+            <td class="num">570.2 / 352.36</td>
+            <td class="num">934.0 / 524.46</td>
+            <td class="num">1,059.1 / 567.00</td>
+            <td class="num">1,103.3 / 583.21</td>
+          </tr>
+          <tr>
+            <td>8-Way AVX2 SIMD (<code>ra_core_singleblock_x8_into</code>)</td>
+            <td class="num">1,329.2 / 883.12</td>
+            <td class="num">5,648.4 / 3,714.07</td>
+            <td class="num">9,851.4 / 5,944.28</td>
+            <td class="num">10,687.9 / 6,180.36</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>3.2 Cross-Generator Shootout (Stage 6 Suite D, Median-of-9, 110/110 Bit-Exact A=B)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Generator</th>
+            <th>Category</th>
+            <th class="num">K=1 MiB/s (A / B)</th>
+            <th class="num">K=1 cpb (B)</th>
+            <th class="num">K=255 MiB/s (A / B)</th>
+            <th class="num">K=255 cpb (B)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong><code>ra_core_v2</code> Direct</strong></td>
+            <td>2D Addressable Array</td>
+            <td class="num"><strong>716.65 / 461.09</strong></td>
+            <td class="num"><strong>4.12</strong></td>
+            <td class="num"><strong>1,435.75 / 917.39</strong></td>
+            <td class="num"><strong>2.07</strong></td>
+          </tr>
+          <tr>
+            <td><code>ra_engine_v2</code> (<code>eng_v2_E2</code>)</td>
+            <td>2D Addressable Stateful</td>
+            <td class="num">573.94 / 331.80</td>
+            <td class="num">5.73</td>
+            <td class="num">1,139.99 / 663.49</td>
+            <td class="num">2.87</td>
+          </tr>
+          <tr>
+            <td><code>Philox4x32-10</code></td>
+            <td>2D Counter-Based</td>
+            <td class="num">270.44 / 173.15</td>
+            <td class="num">10.99</td>
+            <td class="num">1,074.15 / 766.49</td>
+            <td class="num">2.48</td>
+          </tr>
+          <tr>
+            <td><code>ChaCha8</code> (RFC 8439 KAT)</td>
+            <td>2D Stream Cipher</td>
+            <td class="num">99.99 / 50.57</td>
+            <td class="num">37.63</td>
+            <td class="num">1,013.87 / 643.50</td>
+            <td class="num">2.96</td>
+          </tr>
+          <tr>
+            <td><code>PCG32</code></td>
+            <td>1D Sequential Register</td>
+            <td class="num">2,543.90 / 1,225.99</td>
+            <td class="num">1.55</td>
+            <td class="num">3,212.91 / 2,462.81</td>
+            <td class="num">0.77</td>
+          </tr>
+          <tr>
+            <td><code>xoshiro256**</code></td>
+            <td>1D Sequential Register</td>
+            <td class="num">646.81 / 431.74</td>
+            <td class="num">4.41</td>
+            <td class="num">3,560.00 / 2,455.20</td>
+            <td class="num">0.78</td>
+          </tr>
+          <tr>
+            <td><code>WyRand</code></td>
+            <td>1D Sequential Register</td>
+            <td class="num">2,681.20 / 1,426.94</td>
+            <td class="num">1.33</td>
+            <td class="num">4,592.86 / 2,721.27</td>
+            <td class="num">0.70</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Against its direct structural peer in 2D addressable generation (<code>Philox4x32-10</code>),
+        <code>ra_core_v2</code> Direct is <strong>2.65&times; (A) / 2.66&times; (B) faster at <code>K=1</code></strong>
+        and <strong>1.34&times; (A) / 1.20&times; (B) faster at <code>K=255</code></strong> on scalar CPU execution
+        (and <strong>7.17&times; (A) / 9.12&times; (B)</strong> faster than scalar <code>ChaCha8</code> at <code>K=1</code>).
+      </p>
+
+      <h3>3.3 End-to-End Monte Carlo Workloads (Median-of-9, Bit-Exact A=B)</h3>
+      <ul>
+        <li>
+          <strong>2D Lattice Bernoulli Sweep (<code>K=1</code>, 2.10M draws):</strong>
+          15.351 ms (A) / 22.436 ms (B) — <strong>1.342&times; (A) / 1.304&times; (B) speedup</strong> over Philox.
+        </li>
+        <li>
+          <strong>2D Ising Metropolis at Critical Temperature (<code>T_c</code>, <code>256&times;256</code>, 32 sweeps, <code>K=1</code>):</strong>
+          19.106 ms (A) / 29.501 ms (B) — <strong>1.250&times; (A) / 1.276&times; (B) speedup</strong> over Philox,
+          while matching expected critical magnetization (and flagging a low-bit correlation anomaly
+          in <code>WyRand</code> at <code>&langle;|M|&rangle; = 0.2888</code>).
+        </li>
+        <li>
+          <strong>E2-Slab Photon Transport (250k photons, <code>P_rej = 0.90</code>, 731,124 draws):</strong>
+          <code>eng_v2_E2</code> completes in 5.282 ms (A) / 7.064 ms (B) —
+          <strong>1.528&times; (A) / 1.242&times; (B) speedup</strong> over Philox (reaching
+          <strong>1.640&times; / 1.535&times;</strong> at <code>P_rej = 0.98</code>).
+        </li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>4. Statistical Verification &amp; Cross-Architecture Parity</h2>
+      <ul>
+        <li>
+          <strong>PractRand v0.94 (57 / 57 non-repeating regimes PASS, 0 FAIL, 0 SUSP):</strong>
+          Canonical continuous orbit passed through <strong>8 GiB CLEAN</strong>; sequential
+          <code>addr_hi</code> (at fixed <code>key=0</code>), sequential <code>key</code>,
+          Gray-code stepping, and 2D bit-plane interleaving passed through <strong>2 GiB CLEAN</strong>;
+          downscaled <code>N=16</code> structural torture tests passed <strong>15/15</strong>
+          (<strong>4 GiB CLEAN</strong> at <code>K=14</code>).
+        </li>
+        <li>
+          <strong>Dieharder 3.31.1 (<code>-a -g 200</code>):</strong>
+          113 PASS / 1 WEAK / 0 FAIL (27/27 test families Good) across both continuous orbit
+          (<code>continuous_key42</code>) and <code>K=1</code> Weyl-stepped addressing (<code>k1_weyl</code>).
+        </li>
+        <li>
+          <strong>Avalanche &amp; Bit Independence:</strong>
+          2D Strict Avalanche Criterion (SAC, <code>64&times;32</code>, 100k pairs) yields mean flip
+          probability <code>p&#772; = 0.499959</code> (<code>&chi;&sup2;/dof = 1.1070</code>) at
+          <code>K=1</code>. Bit Independence Criterion (BIC, <code>32&times;32</code>) bounds maximum
+          pairwise correlation at <code>max |&rho;| &le; 0.00477</code> (mean <code>0.00098–0.00103</code>).
+        </li>
+        <li>
+          <strong>Bit-Exact Parity:</strong>
+          2,720,934 reference words verified with <strong>0 mismatches</strong> across scalar Direct,
+          Stateful OTF (<code>eng_v2_E2</code>), 8-way AVX2 SIMD, x86-64 machines A &amp; B, and CUDA
+          (Blackwell <code>sm_120</code>). Test suite: 39/39 C validation keys and 53/53 <code>pytest</code> checks passing.
+        </li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>5. Explicit Operating Boundaries &amp; Retracted Legacy Claims</h2>
+      <p>
+        Engineering claims for <code>ra_core v2</code> are strictly bounded by four negative results
+        and methodological corrections documented in
+        <a href="https://github.com/ooalahhq/ra_prng/blob/main/docs/ERRATA.md"><code>docs/ERRATA.md</code></a>:
+      </p>
+      <ol>
+        <li>
+          <strong>Non-Cryptographic:</strong>
+          <code>ra_core v2</code> is designed for simulation and stochastic modeling. It must not be
+          used as a CSPRNG.
+        </li>
+        <li>
+          <strong>1D Sequential Streams:</strong>
+          When 2D <code>(key, addr_hi)</code> addressability is not needed, small-state 1D register
+          generators (<code>PCG32</code>, <code>xoshiro256**</code>, <code>WyRand</code>) achieve
+          0.70–0.78 cpb at <code>K=255</code> on Machine B and remain ~2.2&times;–3.2&times; faster
+          than <code>ra_core_v2</code>.
+        </li>
+        <li>
+          <strong>GPU Execution vs. Philox:</strong>
+          On NVIDIA Blackwell (<code>sm_120</code>, RTX PRO 6000), <code>ra_core v2</code> matches
+          <code>Philox4x32-10</code> at <code>K=1</code> and 2D Ising (<code>1.001&times;–1.010&times;</code>)
+          due to L1 shared-array overhead, and trails Philox at <code>K=4</code> (<code>0.777&times;</code>)
+          and <code>K=8</code> (<code>0.833&times;</code>). Its primary advantage is on scalar and AVX2 CPU targets.
+        </li>
+        <li>
+          <strong>Retraction of Early Pre-v2 Throughput Numbers:</strong>
+          Two legacy numbers from September–October 2026 drafts (<code>30,303.0 MB/s</code> algebraic
+          extrapolation from sub-nanosecond loops and <code>20,018.1 MB/s</code> where passing
+          <code>raw_stream == NULL</code> triggered compiler DCE) were formally retracted on 2026-11-02
+          and replaced by the materialized-buffer harness reported above.
+        </li>
+      </ol>
+    </section>
+  </main>
+
+  <footer>
+    <p><a href="../">← Back to index</a> · <a href="https://github.com/ooalahhq/ra_prng">ooalahhq/ra_prng on GitHub</a></p>
+  </footer>
+</body>
+</html>
