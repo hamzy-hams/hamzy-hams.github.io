@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auto-Generating Enterprise Policy Plumbing in Blink — Hamas A. Rahman</title>
+  <meta name="description" content="Replacing six-layer manual Enterprise Policy boilerplate with code generation from Blink runtime_enabled_features.json5 and 3-state managed preference propagation.">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header>
+    <h1>Auto-Generating Enterprise Policy Plumbing from Blink <code>runtime_enabled_features.json5</code></h1>
+    <p class="meta">Hamas A. Rahman (@hamzy-hams) · Published 2026-11-30 · Upstream CL: <a href="https://crrev.com/c/8841245">crrev.com/c/8841245</a> (<code>refs/heads/main@{#1757276}</code>)</p>
+    <nav>
+      <a href="../">← Home</a>
+      <a href="https://crrev.com/c/8841245">Chromium Gerrit CL</a>
+      <a href="https://issues.chromium.org/issues/469041913">Issue 469041913</a>
+    </nav>
+  </header>
+
+  <main>
+    <section>
+      <h2>1. Problem: Six-Layer Manual Plumbing and State Drift</h2>
+      <p>
+        Before CL <code>8841245</code> (<a href="https://issues.chromium.org/issues/469041913"><code>crbug.com/469041913</code></a>),
+        exposing a boolean Chromium Enterprise Policy to toggle a Blink <code>RuntimeEnabledFeature</code>
+        required repetitive edits across six separate layers:
+      </p>
+      <ol>
+        <li>Adding <code>public: true</code> to the feature entry in <code>third_party/blink/renderer/platform/runtime_enabled_features.json5</code>.</li>
+        <li>Declaring a renderer command-line switch in <code>third_party/blink/public/common/switches.h</code> and <code>third_party/blink/common/switches.cc</code>.</li>
+        <li>Declaring a preference constant in <code>components/policy/core/common/policy_pref_names.h</code> or <code>chrome/common/pref_names.h</code>.</li>
+        <li>Adding a <code>BOOLEAN</code> row to <code>kSimplePolicyMap</code> in <code>chrome/browser/policy/configuration_policy_handler_list_factory.cc</code>.</li>
+        <li>Registering the profile preference and emitting the renderer switch in <code>chrome/browser/chrome_content_browser_client.cc</code>.</li>
+        <li>Parsing the switch in <code>content/child/runtime_features.cc</code> and invoking <code>WebRuntimeFeatures::Enable&lt;Name&gt;</code>.</li>
+      </ol>
+      <p>
+        Hand-written implementations also diverged in preference semantics. While <code>XSLTEnabled</code>
+        checked <code>PrefService::Preference::IsManaged()</code> before forwarding a <code>true|false</code>
+        switch, <code>StandardizedBrowserZoomEnabled</code> and <code>WebAudioOutputBufferingEnabled</code>
+        used 2-state checks (<code>!prefs-&gt;GetBoolean(...)</code> and <code>prefs-&gt;GetBoolean(...)</code>),
+        tying policy override behavior to hardcoded default values rather than managed policy presence.
+      </p>
+    </section>
+
+    <section>
+      <h2>2. Schema and Code Generation Pipeline</h2>
+      <p>
+        CL <code>8841245</code> introduces an <code>enterprise_policy</code> parameter in
+        <code>third_party/blink/renderer/platform/runtime_enabled_features.json5</code>:
+      </p>
+      <pre><code>{
+  name: "StandardizedBrowserZoom",
+  enterprise_policy: true,
+  status: "stable",
+}
+
+{
+  name: "WebAudioBypassOutputBufferingOptOut",
+  enterprise_policy: "WebAudioOutputBufferingEnabled",
+}</code></pre>
+      <p>
+        Setting <code>enterprise_policy: true</code> resolves the policy name to
+        <code>&lt;FeatureName&gt;Enabled</code>; providing a non-empty string overrides the policy name
+        verbatim when feature and policy names differ. Passing <code>false</code> or an empty string
+        fails both generator validation and upload presubmit checks.
+      </p>
+      <p>
+        <code>make_runtime_features_utilities.py</code> and <code>make_runtime_features.py</code>
+        validate each annotated feature and derive its preference path and switch name using Blink's
+        <code>NameStyleConverter.to_snake_case()</code> (which keeps <code>SPECIAL_TOKENS</code> such as
+        <code>WebSocket</code>, <code>WebGPU</code>, and <code>IFrame</code> intact):
+      </p>
+      <ul>
+        <li><strong>Policy name:</strong> <code>&lt;PolicyName&gt;</code> (e.g., <code>XSLTEnabled</code>)</li>
+        <li><strong>Profile preference:</strong> <code>policy.&lt;snake_case_policy_name&gt;</code> (e.g., <code>policy.xslt_enabled</code>)</li>
+        <li><strong>Renderer switch:</strong> <code>--&lt;kebab-case-policy-name&gt;-policy</code> (e.g., <code>--xslt-enabled-policy</code>)</li>
+      </ul>
+      <p>
+        To keep generated behavior predictable, <code>validate_enterprise_policy()</code> and
+        <code>_validate_custom_enable_check()</code> reject combinations with <code>implied_by</code>,
+        <code>depends_on</code>, <code>custom_enable_check</code>, <code>browser_process_read_access</code>,
+        and <code>browser_process_read_write_access</code> at build time.
+        <code>make_common_features.py</code> and <code>make_runtime_features_for_public.py</code> pass
+        <code>enterprise_policy_features</code> and deduplicated
+        <code>unique_enterprise_policy_features</code> to four Jinja2 templates:
+      </p>
+      <ul>
+        <li>
+          <strong><code>features_generated.{h,cc}.tmpl</code>:</strong> Defines
+          <code>blink::features::EnterprisePolicyFeatureEntry</code>
+          (<code>policy_name</code>, <code>pref_name</code>, <code>switch_name</code>) and
+          <code>blink::features::GetEnterprisePolicyFeatureEntries()</code> returning a
+          <code>base::span&lt;const EnterprisePolicyFeatureEntry&gt;</code>.
+        </li>
+        <li>
+          <strong><code>web_runtime_features_base.{h,cc}.tmpl</code>:</strong> Generates
+          <code>WebRuntimeFeaturesBase::ApplyEnterprisePolicySwitchesFromCommandLine(const base::CommandLine&amp;)</code>,
+          calling <code>RuntimeEnabledFeatures::Set&lt;Name&gt;Enabled(...)</code> directly inside Blink.
+          Because callers no longer need <code>WebRuntimeFeatures::Enable&lt;Name&gt;</code>, features
+          controlled solely via <code>enterprise_policy</code> do not require <code>public: true</code>.
+        </li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>3. Three-State Managed Propagation and Precedence</h2>
+      <p>
+        The browser and renderer layers consume <code>GetEnterprisePolicyFeatureEntries()</code> through
+        a shared loop without per-policy C++ boilerplate:
+      </p>
+      <ol>
+        <li>
+          <strong>Policy handler binding (<code>chrome/browser/policy/configuration_policy_handler_list_factory.cc</code>):</strong>
+          <code>BuildHandlerList()</code> looks up each <code>entry.policy_name</code> in
+          <code>chrome_schema.GetKnownProperty()</code>, skips entries outside the schema (such as
+          test-only features), asserts <code>CHECK_EQ(policy_schema.type(), base::Value::Type::BOOLEAN)</code>,
+          and registers a <code>policy::SimplePolicyHandler</code>. <code>chrome/browser/policy/BUILD.gn</code>
+          adds <code>//third_party/blink/public/common</code> to <code>source_set("impl")</code>.
+        </li>
+        <li>
+          <strong>Profile pref registration (<code>chrome/browser/chrome_content_browser_client.cc</code>):</strong>
+          <code>RegisterProfilePrefs()</code> registers every <code>entry.pref_name</code> as a boolean
+          profile preference with a default value of <code>false</code>.
+        </li>
+        <li>
+          <strong>Managed switch emission (<code>AppendExtraCommandLineSwitchesFromPrefs</code>):</strong>
+          The browser checks <code>pref &amp;&amp; pref-&gt;IsManaged()</code> before calling
+          <code>command_line-&gt;AppendSwitchASCII(entry.switch_name, prefs-&gt;GetBoolean(entry.pref_name) ? "true" : "false")</code>.
+          When no admin policy is set, the preference remains unmanaged and no switch is emitted,
+          leaving feature status or Finch trials unaffected.
+        </li>
+        <li>
+          <strong>Renderer startup precedence (<code>content/child/runtime_features.cc</code>):</strong>
+          <code>SetRuntimeFeaturesDefaultsAndUpdateFromArgs()</code> invokes
+          <code>WebRuntimeFeatures::ApplyEnterprisePolicySwitchesFromCommandLine(command_line)</code>
+          after <code>base::Feature</code> overrides and
+          <code>--enable-blink-features</code> / <code>--disable-blink-features</code> flags, and before
+          <code>ResolveInvalidConfigurations()</code>.
+        </li>
+      </ol>
+      <p>
+        Two design boundaries are documented in
+        <code>third_party/blink/renderer/platform/RuntimeEnabledFeatures.md</code>: browser-process
+        code must gate <code>prefs-&gt;GetBoolean("policy.&lt;snake_case_policy_name&gt;")</code> on
+        <code>IsManaged()</code> because unmanaged prefs read <code>false</code> even for
+        <code>status: "stable"</code> features, and <code>enterprise_policy</code> sets the base runtime
+        flag without overriding active Origin Trial tokens.
+      </p>
+    </section>
+
+    <section>
+      <h2>4. Presubmit Enforcement and Test Coverage</h2>
+      <p>
+        <code>third_party/blink/renderer/platform/PRESUBMIT.py</code> adds
+        <code>_CheckEnterprisePolicyDefinitions()</code> inside <code>_CheckRuntimeEnabledFile()</code>.
+        Every <code>enterprise_policy</code> entry is checked for valid type (<code>true</code> or
+        non-empty string), and non-test features (excluding <code>TestFeature*</code>) must have a
+        corresponding <code>&lt;PolicyName&gt;.yaml</code> under
+        <code>components/policy/resources/templates/policy_definitions/</code>.
+      </p>
+      <p>
+        The patch adds unit tests across all three layers:
+      </p>
+      <ul>
+        <li>
+          <strong>Generator &amp; presubmit (Python):</strong>
+          <code>make_runtime_features_utilities_unittest.py</code> adds
+          <code>test_resolve_enterprise_policy_name</code>, <code>test_validate_enterprise_policy</code>,
+          and <code>test_unique_enterprise_policy_features</code>; <code>PRESUBMIT_test.py</code> adds
+          <code>test_enterprise_policy_definitions_valid</code>,
+          <code>test_enterprise_policy_definitions_missing</code>, and
+          <code>test_enterprise_policy_invalid_value</code>.
+        </li>
+        <li>
+          <strong>Blink runtime flags (C++):</strong>
+          <code>third_party/blink/renderer/platform/runtime_enabled_features_test.cc</code> adds
+          <code>ApplyXSLTEnterprisePolicySwitchesFromCommandLine</code> and
+          <code>ApplyEnterprisePolicySwitchesFromCommandLine</code> using the generated
+          <code>TestFeatureEnterprisePolicy</code> entry.
+        </li>
+        <li>
+          <strong>Browser command-line forwarding (C++):</strong>
+          <code>chrome/browser/chrome_content_browser_client_unittest.cc</code> adds
+          <code>ChromeContentBrowserClientSwitchTest.EnterprisePolicyRuntimeFeaturesFollowManagedState</code>,
+          verifying schema boolean type checks and testing unset, unmanaged <code>true</code>,
+          managed <code>true</code>, managed <code>false</code>, and cleared states across every
+          generated entry.
+        </li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>5. Migrated Policies and Verification</h2>
+      <p>
+        Three existing policies were migrated onto <code>enterprise_policy</code> in the same CL
+        (<code>26</code> files changed, <code>+728/-68</code> lines):
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Blink Feature</th>
+            <th>Policy &amp; Pref</th>
+            <th>Generated Switch &amp; Migration Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>XSLT</code></td>
+            <td><code>XSLTEnabled</code><br><code>policy.xslt_enabled</code></td>
+            <td>
+              <code>--xslt-enabled-policy</code>. Removed manual pref constant, handler row, browser
+              forwarding, and child switch block. Kept <code>public: true</code> (used by
+              <code>wf::EnableXSLT</code> mapping) and <code>blink::switches::kXSLTEnabledPolicy</code>
+              (read by <code>XSLTProcessor</code> for Origin Trial bypass).
+            </td>
+          </tr>
+          <tr>
+            <td><code>StandardizedBrowserZoom</code></td>
+            <td><code>StandardizedBrowserZoomEnabled</code><br><code>policy.standardized_browser_zoom_enabled</code></td>
+            <td>
+              <code>--standardized-browser-zoom-enabled-policy</code>. Removed <code>public: true</code>,
+              <code>kStandardizedBrowserZoomEnabled</code>, and <code>kDisableStandardizedBrowserZoom</code>;
+              updated <code>StandardizedBrowserZoomEnabled.json</code> <code>default_value</code> from
+              <code>true</code> to <code>false</code> for 3-state <code>IsManaged()</code> handling.
+            </td>
+          </tr>
+          <tr>
+            <td><code>WebAudioBypassOutputBufferingOptOut</code></td>
+            <td><code>WebAudioOutputBufferingEnabled</code><br><code>policy.web_audio_output_buffering_enabled</code></td>
+            <td>
+              <code>--web-audio-output-buffering-enabled-policy</code>. Removed <code>public: true</code>,
+              <code>prefs::kWebAudioOutputBufferingEnabled</code>, and
+              <code>kWebAudioBypassOutputBufferingOptOut</code>; updated
+              <code>WebAudioOutputBufferingEnabled.json</code> <code>pref_name</code> to
+              <code>policy.web_audio_output_buffering_enabled</code>.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Verification across build and CQ stages:
+      </p>
+      <ul>
+        <li>
+          <strong>Linux component build &amp; C++ unit tests (PS1–PS3):</strong>
+          <code>gn check</code> clean across <code>//third_party/blink/common</code>,
+          <code>//third_party/blink/public/common</code>, <code>//chrome/browser/policy:impl</code>,
+          and <code>//content/child</code>; <code>blink_platform_unittests</code> and
+          <code>unit_tests --gtest_filter="ChromeContentBrowserClientSwitchTest.*"</code>
+          (<code>11/11</code>) passed, along with <code>git cl presubmit --upload</code>
+          (<code>0</code> errors).
+        </li>
+        <li>
+          <strong>Generator &amp; presubmit Python suites (PS5):</strong>
+          <code>make_runtime_features_utilities_unittest.py</code> (<code>8/8</code>) and
+          <code>PRESUBMIT_test.py</code> (<code>10/10</code>) passed;
+          <code>json5_generator.Json5File.load_from_files</code> parsed all <code>1,345</code>
+          entries in <code>runtime_enabled_features.json5</code>.
+        </li>
+        <li>
+          <strong>Upstream LUCI CQ &amp; landing (PS5 &rarr; PS6):</strong>
+          <code>41/41</code> dry-run CQ builders passed (<code>50/50</code> green builds across PS5),
+          reviewed by Mason Freed, Kent Tamura, and Yann Dago, and committed on 2026-11-29 UTC as
+          <code>b27c76d7f4be30124135fd01ffbb4d61960c06e2</code>
+          (<code>refs/heads/main@{#1757276}</code>).
+        </li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <p><a href="../">← Back to index</a> · <a href="https://crrev.com/c/8841245">CL 8841245 on Chromium Gerrit</a></p>
+  </footer>
+</body>
+</html>

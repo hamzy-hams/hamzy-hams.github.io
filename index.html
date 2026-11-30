@@ -41,9 +41,13 @@
           [<a href="https://github.com/ooalahhq/ra_prng/blob/main/docs/ERRATA.md">Errata &amp; audit trail</a>]
         </li>
         <li>
-          <strong>Upstream OSS Systems</strong> —
-          Root-cause analysis, specification conformance, and performance work in browser engines
-          and protocol toolchains. Merged upstream patches are indexed here as they land on trunk.
+          <strong>Chromium (<code>chromium/src</code>) — Auto-generated Blink Enterprise Policy Plumbing</strong>
+          (<code>refs/heads/main@{#1757276}</code>) —
+          Code generator, 3-state managed preference forwarding, and presubmit validation connecting
+          boolean Enterprise Policies to Blink <code>RuntimeEnabledFeatures</code> via
+          <code>enterprise_policy</code> in <code>runtime_enabled_features.json5</code>.
+          [<a href="https://crrev.com/c/8841245">CL 8841245</a>]
+          [<a href="notes/chromium-ref-enterprise-policy.html">Technical write-up</a>]
         </li>
       </ul>
     </section>
@@ -51,6 +55,10 @@
     <section>
       <h2>Technical Notes</h2>
       <ul>
+        <li>
+          <span class="meta">2026-11-30 ·</span>
+          <a href="notes/chromium-ref-enterprise-policy.html">Auto-Generating Enterprise Policy Plumbing from Blink <code>runtime_enabled_features.json5</code></a>
+        </li>
         <li>
           <span class="meta">2026-11-24 ·</span>
           <a href="notes/ra-core-v2.html">Prefix-Deferred Array-Permutation PRNGs: Architecture and Verification of <code>ra_core v2</code></a>
