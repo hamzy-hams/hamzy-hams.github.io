@@ -25,7 +25,7 @@
       <h2>About</h2>
       <p>
         I work on low-level performance engineering, deterministic numerical kernels,
-        browser engine internals (Chromium/Blink), and cross-chain/protocol SDK tooling.
+        browser engine internals (Chromium/Blink), cryptographic/SSH libraries, and protocol SDK tooling.
       </p>
     </section>
 
@@ -33,7 +33,7 @@
       <h2>Selected Work &amp; Upstream OSS</h2>
       <ul>
         <li>
-          <strong><a href="https://github.com/ooalahhq/ra_prng">ra_prng (<code>ra_core v2</code>)</a></strong> —
+          <strong><a href="https://github.com/ooalahhq/ra_prng">ra_prng (<code>ra_core v2</code>)</a>:</strong>
           2D addressable array-permutation pseudorandom number generator in C11 with AVX2 SIMD kernels
           and Python bindings. Designed around prefix-deferred state evolution for short-prefix
           (<code>K &lt;&lt; 255</code>) and rejection-terminated Monte Carlo trajectories.
@@ -41,13 +41,22 @@
           [<a href="https://github.com/ooalahhq/ra_prng/blob/main/docs/ERRATA.md">Errata &amp; audit trail</a>]
         </li>
         <li>
-          <strong>Chromium (<code>chromium/src</code>) — Auto-generated Blink Enterprise Policy Plumbing</strong>
-          (<code>refs/heads/main@{#1757276}</code>) —
+          <strong>Chromium (<code>chromium/src</code>): Auto-generated Blink Enterprise Policy Plumbing</strong>
+          (<code>refs/heads/main@{#1757276}</code>):
           Code generator, 3-state managed preference forwarding, and presubmit validation connecting
           boolean Enterprise Policies to Blink <code>RuntimeEnabledFeatures</code> via
           <code>enterprise_policy</code> in <code>runtime_enabled_features.json5</code>.
           [<a href="https://crrev.com/c/8841245">CL 8841245</a>]
           [<a href="notes/chromium-ref-enterprise-policy.html">Technical write-up</a>]
+        </li>
+        <li>
+          <strong>libssh: Sticky PRNG Failure Handling in <code>sntrup761x25519</code> Post-Quantum Key Exchange:</strong>
+          Preserved non-final <code>ssh_get_random()</code> failures across multi-draw key generation and
+          encapsulation in <code>sntrup761</code>, zero-filled output buffers and burned client secrets on failure,
+          and added cmocka fault-injection unit tests (<code>torture_sntrup761</code>).
+          [<a href="https://gitlab.com/libssh/libssh-mirror/-/merge_requests/947">MR !947</a>]
+          [<a href="https://github.com/libssh/libssh-mirror/commit/04de7b83e7d2953d8478bbc4afe8640e5056b543">04de7b83</a>]
+          [<a href="https://github.com/libssh/libssh-mirror/commit/c22f6401d870a2b2dda5bcc0f5a9b61ff89b404b">c22f6401</a>]
         </li>
       </ul>
     </section>

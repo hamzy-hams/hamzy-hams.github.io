@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Prefix-Deferred Array-Permutation PRNGs: ra_core v2 — Hamas A. Rahman</title>
+  <title>Prefix-Deferred Array-Permutation PRNGs: ra_core v2 | Hamas A. Rahman</title>
   <meta name="description" content="Architecture, materialized-buffer benchmarks, statistical batteries, and explicit operating boundaries of the ra_core v2 addressable PRNG.">
   <link rel="stylesheet" href="../style.css">
 </head>
@@ -207,17 +207,17 @@
       <ul>
         <li>
           <strong>2D Lattice Bernoulli Sweep (<code>K=1</code>, 2.10M draws):</strong>
-          15.351 ms (A) / 22.436 ms (B) — <strong>1.342&times; (A) / 1.304&times; (B) speedup</strong> over Philox.
+          15.351 ms (A) / 22.436 ms (B), <strong>1.342&times; (A) / 1.304&times; (B) speedup</strong> over Philox.
         </li>
         <li>
           <strong>2D Ising Metropolis at Critical Temperature (<code>T_c</code>, <code>256&times;256</code>, 32 sweeps, <code>K=1</code>):</strong>
-          19.106 ms (A) / 29.501 ms (B) — <strong>1.250&times; (A) / 1.276&times; (B) speedup</strong> over Philox,
+          19.106 ms (A) / 29.501 ms (B), <strong>1.250&times; (A) / 1.276&times; (B) speedup</strong> over Philox,
           while matching expected critical magnetization (and flagging a low-bit correlation anomaly
           in <code>WyRand</code> at <code>&langle;|M|&rangle; = 0.2888</code>).
         </li>
         <li>
           <strong>E2-Slab Photon Transport (250k photons, <code>P_rej = 0.90</code>, 731,124 draws):</strong>
-          <code>eng_v2_E2</code> completes in 5.282 ms (A) / 7.064 ms (B) —
+          <code>eng_v2_E2</code> completes in 5.282 ms (A) / 7.064 ms (B),
           <strong>1.528&times; (A) / 1.242&times; (B) speedup</strong> over Philox (reaching
           <strong>1.640&times; / 1.535&times;</strong> at <code>P_rej = 0.98</code>).
         </li>
