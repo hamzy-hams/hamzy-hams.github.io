@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hamas A. Rahman (hamzy-hams)</title>
-  <meta name="description" content="Independent systems developer and researcher working in C/C++, Rust, and TypeScript.">
+  <meta name="description" content="Independent developer and researcher exploring algorithms, PRNGs, and number theory in Python, C/C++, and Rust.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
     <h1>Hamas A. Rahman <span class="meta">(@hamzy-hams)</span></h1>
-    <p>Independent systems developer and researcher · C/C++, Rust, TypeScript</p>
+    <p>Algorithms, PRNGs, and number theory · Python, C/C++, Rust</p>
     <nav>
       <a href="./">Home</a>
       <a href="notes/ra-core-v2.html">ra_core v2 Write-Up</a>
@@ -24,8 +24,10 @@
     <section>
       <h2>About</h2>
       <p>
-        I work on low-level performance engineering, deterministic numerical kernels,
-        browser engine internals (Chromium/Blink), cryptographic/SSH libraries, and protocol SDK tooling.
+        I spend most of my time taking algorithms apart to see how they actually behave, testing
+        mathematical hunches, and exploring number-theory rabbit holes like the Collatz conjecture.
+        I usually prototype ideas and experiments in Python, then bring them down to C, C++, or
+        Rust when performance or hardware constraints matter.
       </p>
     </section>
 
@@ -33,12 +35,23 @@
       <h2>Selected Work &amp; Upstream OSS</h2>
       <ul>
         <li>
-          <strong><a href="https://github.com/hamzy-hams/ra_prng">ra_prng (<code>ra_core v2</code>)</a>:</strong>
+          <strong><a href="https://github.com/hamzy-hams/ra_prng">RA-PRNG (<code>ra_core v2</code>)</a>:</strong>
           2D addressable array-permutation pseudorandom number generator in C11 with AVX2 SIMD kernels
           and Python bindings. Designed around prefix-deferred state evolution for short-prefix
           (<code>K &lt;&lt; 255</code>) and rejection-terminated Monte Carlo trajectories.
           [<a href="notes/ra-core-v2.html">Technical write-up</a>]
           [<a href="https://github.com/hamzy-hams/ra_prng/blob/main/docs/ERRATA.md">Errata &amp; audit trail</a>]
+        </li>
+        <li>
+          <strong>Wasmtime / Cranelift (<code>riscv64</code> backend):</strong>
+          Fixed <code>VLEN &gt;= 256</code> lane-tail leakage in RVV <code>swizzle</code>/<code>shuffle</code>
+          (<a href="https://github.com/bytecodealliance/wasmtime/pull/15685">#15685</a>),
+          added <code>vxrm</code> CSR rounding-mode tracking for RVV fixed-point ops
+          (<a href="https://github.com/bytecodealliance/wasmtime/pull/15699">#15699</a>),
+          and implemented full <code>i8..i128</code> checked integer add/sub/mul overflow lowering in ISLE
+          (<a href="https://github.com/bytecodealliance/wasmtime/pull/15703">#15703</a>,
+          <a href="https://github.com/bytecodealliance/wasmtime/pull/15715">#15715</a>).
+          [<a href="https://github.com/bytecodealliance/wasmtime/pulls?q=is%3Apr+author%3Ahamzy-hams+is%3Amerged">Merged PRs</a>]
         </li>
         <li>
           <strong>Chromium (<code>chromium/src</code>): Auto-generated Blink Enterprise Policy Plumbing</strong>
